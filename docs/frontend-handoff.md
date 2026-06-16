@@ -2,13 +2,48 @@
 
 > 本文档面向前端开发，描述后端已实现接口的调用方式、鉴权流程、错误处理、枚举值与本地启动方法。
 > 接口的完整字段定义以 [`api-spec.md`](./api-spec.md) 为准，本文档侧重「前端怎么用」。
-> 最后更新：2026-06-09（任务 7 实时客服 WebSocket + STOMP）。
+> 最后更新：2026-06-15（任务 D 模拟支付：/pay 改异步，新增收银台 + 查单轮询）。
 
 ---
 
 ## 0. 最近接口变更（前端需重点调整）
 
-> 本次更新（任务 7 实时客服）含 **0 处破坏性变更** 和 **1 个新模块**。下表为速览，细节见模块十一。
+> ⚠️ **破坏性变更（任务 D 模拟支付）**：支付改为**异步回路 + 轮询**，下单后的支付流程要改。
+>
+> | # | 变化 | 接口/说明 | 前端要做什么 |
+> |---|---|---|---|
+> | D1 | **`POST /api/orders/{orderId}/pay` 不再直接返回已支付** | 改返回 `{tradeNo, payUrl, amount}` | 拿到 `payUrl` 后引导用户去「收银台」付款，**不要**再假设调用即支付成功 |
+> | D2 | **新增模拟收银台** | `POST /api/mock-pay/{tradeNo}/success`、`/fail`（开放） | 模拟「用户在支付宝点了支付/取消」；调用后**立即返回**，后端 ~1.5s 后异步回调（真接支付宝时此步由支付宝完成、删除这两个端点） |
+> | D3 | **新增查单轮询** | `GET /api/payments/{tradeNo}`（需登录） | 触发收银台后**轮询**查单，`status` 由 `PENDING` → `SUCCESS`/`FAILED`；`SUCCESS` 后订单为 PAID，`FAILED` 后订单仍待支付（可重发起） |
+>
+> 典型时序：`/pay` 拿 tradeNo → 跳/调 `/mock-pay/{tradeNo}/success` → 轮询 `/payments/{tradeNo}` 直到 `SUCCESS` → 刷新订单详情见 PAID。
+
+---
+
+> 历史更新（认证增强 E）含 **0 处破坏性变更**、**1 个新接口**与 **1 项行为变化**：
+>
+> | # | 变化 | 接口/说明 | 前端要做什么 |
+> |---|---|---|---|
+> | E1 | **新增退出登录** | `POST /api/auth/logout`（携带有效 token） | 登出调用它 → 后端**即时撤销**该用户全部令牌；前端随后清本地 token、跳登录 |
+> | E2 | **accessToken 缩短为 15 分钟**（原 24h） | 仅有效期变化，接口不变 | 依赖既有刷新机制即可；刷新会更频繁，确保 401 触发刷新逻辑健壮 |
+> | E3 | **改密后强制重登** | `PUT /api/users/me/password` 成功后旧令牌全部失效 | 改密成功后引导用户用新密码重新登录 |
+>
+> 即时撤销：登出/改密后旧 accessToken **立即** 401（不等 15 分钟过期）。
+
+---
+
+> 历史更新（任务 8 推荐算法）含 **0 处破坏性变更** 和 **1 个新模块**。下表为速览，细节见模块十二。
+
+### 🆕 新增能力（任务 8）
+
+| # | 新增 | 接口 | 说明 |
+|---|---|---|---|
+| 8 | **商品相关推荐** | `GET /api/products/{productId}/recommendations` | 商品详情页「相关推荐 / 买了又买」，**无需登录**；返回商品摘要数组（结构同商品列表项） |
+| 9 | **个性化猜你喜欢** | `GET /api/recommendations` | 首页 / 个人中心个性化推荐，**需登录**，自动排除已购；新用户回退热销榜 |
+
+---
+
+> 历史变更（任务 7 实时客服）含 **0 处破坏性变更** 和 **1 个新模块**。下表为速览，细节见模块十一。
 
 ### 🆕 新增能力（任务 7）
 
@@ -132,7 +167,7 @@
 Authorization: Bearer <token>
 ```
 
-- token 有效期 **24 小时**。
+- accessToken 有效期 **15 分钟**（第二轮 E 由 24h 缩短，配合 refreshToken 轮换）；登出/改密会令其**立即失效**。
 - 无需登录的接口（见 2.4）可不携带；携带了也不影响。
 
 ### 2.3 Token 过期处理（refreshToken 换新）
@@ -192,9 +227,13 @@ accessToken 过期后，用 refreshToken 换取新 token，无需重新登录：
 | 401 | 未登录 / Token 无效或过期 | 未带 token、token 过期、refreshToken 失效 | 触发刷新或跳转登录 |
 | 403 | 无权限 | 角色不符、Staff 操作他店资源、访问他人数据 | 提示「无权限」，不可重试 |
 | 404 | 资源不存在 | 商品 / 订单 / 地址 / 分类等不存在 | 提示资源不存在 |
-| 500 | 服务器内部错误 | 未预期异常、请求体非法（如非 UTF-8 / JSON 解析失败） | 提示「服务繁忙，请稍后重试」 |
+| 500 | 服务器内部错误 | 未预期异常 | 提示「服务繁忙，请稍后重试」 |
 
-> **关于 HTTP 状态码：** 未登录访问受保护接口时，请求被 Spring Security 在进入业务层前拦截，此时返回 **HTTP 403**（空响应体）。带了无效/过期 token 同理。前端拦截器应把「HTTP 401/403 且响应体为空」也并入「需要重新登录/刷新」分支处理。
+> **🔄 第二轮 A 变更（非破坏性）：**
+> - **未登录访问受保护接口现返回 HTTP 401**（此前为 403），且带统一 `Result` 响应体（`{code:401, message, data:null}`）——不再是空响应体。无效/过期 token 同理。无权限（已登录但角色/归属不符）由 Spring Security 直接拦截的少数场景返回 HTTP 403 + `Result` 体。
+> - **非法请求体**（非 JSON / 非 UTF-8 / 类型不匹配）现返回**业务码 400**（HTTP 200，与其余校验错误一致），不再是 500。
+>
+> **关于 HTTP 状态码：** 业务层错误大多 HTTP 200、靠响应体 `code` 区分；仅被 Spring Security 拦截的未认证/无权限场景用真实 HTTP 401/403（现也带 `Result` 体）。前端**以响应体 `code` 为准**即可统一处理。
 
 ### 建议的统一错误处理
 
@@ -210,9 +249,14 @@ api.interceptors.response.use(
     return Promise.reject(resp.data);
   },
   (err) => {
-    // HTTP 403/401（被 Security 拦截，无响应体）→ 当作未登录
-    if (err.response && [401, 403].includes(err.response.status) && !err.response.data) {
+    // HTTP 401（被 Security 拦截，未认证，现带 Result 体）→ 触发刷新/重登
+    if (err.response && err.response.status === 401) {
       return tryRefreshThenRetry(err.config);
+    }
+    // HTTP 403（已登录但无权限）→ 提示，不重试
+    if (err.response && err.response.status === 403) {
+      toast(err.response.data?.message || '无权限');
+      return Promise.reject(err);
     }
     toast('网络或服务异常');
     return Promise.reject(err);
@@ -496,9 +540,74 @@ client.publish({
 #### 11.5 注意事项
 
 - **token 续期**：WebSocket 连接建立后 token 过期不会自动断开，但建议在页面加载时先确保 accessToken 有效（调 `/api/auth/refresh`），再建立 WS 连接；或在 onStompError 时重连。
-- **当前实现不发 STOMP ERROR 帧**：token 无效时后端拒绝 CONNECT，WS 连接关闭，客户端收不到结构化 STOMP ERROR 帧（后续版本会补），可监听 `onDisconnect` / `onWebSocketClose` 作为失败信号。
+- **STOMP ERROR 帧（第二轮 B2 已补）**：token 无效 / 处理失败时后端回送结构化 STOMP ERROR 帧（含友好原因），可在客户端 `onStompError` 中读取 `frame.headers['message']` 提示并重连；连接仍会关闭。
+- **接待超时自动释放（第二轮 B1）**：客服掉线超过约 5 分钟（后台定时扫描），其接待中的会话会被**自动释放**回公共池并广播 `StoreTopicEvent{RELEASED}`。客服端收到后应把该会话移回"待接入"列表（与手动 release 行为一致）。
+- **心跳（第二轮 B3）**：后端启用了 STOMP 心跳（10s）。建议前端 STOMP 客户端也开启心跳（stompjs 默认开启），以便掉线被及时探测、在线状态准确。
 - **消息顺序**：同一会话内消息按 `id`（自增）有序；`id` 可直接用于游标分页。
 - **建议联调顺序**：① ADMIN 建商店，STAFF 绑定；② CUSTOMER 登录，连接 WS，发第一条消息建会话；③ STAFF 登录，连接 WS，订阅店铺主题，收到 `StoreTopicEvent{type:MESSAGE}`；④ STAFF 调 `/claim` 接入；⑤ 双向收发消息；⑥ STAFF 调 `/release` 释放。
+
+---
+
+### 模块十二：推荐
+
+> item-based 协同过滤。返回体复用**商品列表项结构**（`{id, name, price, stock, imageUrl, categoryName}`），可直接套用现有商品卡片组件。
+
+| 接口 | 方法/路径 | 权限 | 入参 | 返回 | 说明 |
+|---|---|---|---|---|---|
+| 商品相关推荐 | GET `/api/products/{productId}/recommendations` | 无需登录 | query: `limit`(默认10，上限50) | 商品摘要数组 | 详情页「相关推荐」；不排除任何商品 |
+| 个性化猜你喜欢 | GET `/api/recommendations` | 需要登录 | query: `limit`(默认10，上限50) | 商品摘要数组 | 首页/个人中心；**自动排除已购**；userId 取自 token |
+| 手动重建（运营） | POST `/api/admin/recommendations/rebuild` | 仅 Admin | body `{}` | `int`（写入相似度行数） | 运营/调试用，正常由后端每日 03:00 定时重建，前端一般无需调用 |
+
+**前端使用要点：**
+
+- **两个接口都可能返回空数组**（如全新商城无订单数据、冷门商品无相似项）。前端需处理空态——建议「暂无推荐」占位或直接隐藏推荐位，不要报错。
+- **相关推荐（A）无需登录**：游客在商品详情页也能看，和商品浏览类接口一样开放。
+- **个性化（B）需带 token**：未登录调用返回 403。新用户/无购买历史时后端自动回退到全站热销，前端无需特殊处理。
+- **兜底已在后端完成**：CF 数据不足时后端会用「同类目热销 → 全站热销」补足到 `limit`，前端拿到的就是补全后的列表，无需自己再拼热销。
+- **数据时效**：推荐基于离线预计算，新产生的订单**次日**（或运营手动重建后）才反映到推荐结果，属正常现象。
+
+---
+
+### 模块十三：支付（模拟）
+
+> ⚠️ 任务 D 破坏性变更：支付改为**异步回路 + 轮询**。`POST /api/orders/{orderId}/pay` 不再直接把订单置为已支付，而是创建一笔支付流水并返回支付链接；前端需引导用户到「收银台」付款，再轮询查单确认结果。
+
+| 接口 | 方法/路径 | 权限 | 入参 | 返回 | 说明 |
+|---|---|---|---|---|---|
+| 发起支付 | POST `/api/orders/{orderId}/pay` | 仅 Customer（本人订单） | 无 body | `{tradeNo, payUrl, amount}` | 订单需为 `PENDING_PAYMENT`；返回交易号与收银台链接 |
+| 模拟收银台·成功 | POST `/api/mock-pay/{tradeNo}/success` | 无需登录 | 无 body | `null` | 扮演「用户付款成功」；**立即返回**，后端 ~1.5s 后异步回调 |
+| 模拟收银台·失败 | POST `/api/mock-pay/{tradeNo}/fail` | 无需登录 | 无 body | `null` | 扮演「用户取消/付款失败」 |
+| 查单（轮询） | GET `/api/payments/{tradeNo}` | 需要登录（本人订单） | path: `tradeNo` | `{tradeNo, status, orderId, amount, paidAt}` | 轮询直到 `status` 为终态 |
+
+**标准调用时序（前端务必照此实现）：**
+
+```
+1. POST /api/orders/{orderId}/pay            → 拿 { tradeNo, payUrl }
+2. 引导用户到收银台（演示阶段：POST {payUrl}/success，即 /api/mock-pay/{tradeNo}/success）
+3. 轮询 GET /api/payments/{tradeNo}          → status: PENDING → SUCCESS / FAILED
+4. status=SUCCESS：提示支付成功，刷新订单详情（订单已变 PAID）
+   status=FAILED ：提示支付失败，订单仍为 PENDING_PAYMENT，可重新发起支付
+```
+
+**请求/响应示例：**
+
+```jsonc
+// 1) POST /api/orders/1001/pay  →
+{ "code": 200, "message": "success",
+  "data": { "tradeNo": "3f2a9c...e1", "payUrl": "/api/mock-pay/3f2a9c...e1", "amount": 9.90 } }
+
+// 3) GET /api/payments/3f2a9c...e1  →
+{ "code": 200, "message": "success",
+  "data": { "tradeNo": "3f2a9c...e1", "status": "SUCCESS", "orderId": 1001, "amount": 9.90,
+            "paidAt": "2026-06-15T14:00:00" } }
+```
+
+**前端使用要点：**
+
+- **轮询节奏**：回调默认延迟 ~1.5s，建议每 ~1s 轮询一次、最多 ~10s；超时仍 `PENDING` 则提示「支付确认中，请稍后在订单列表查看」。
+- **不要假设 `/pay` 即支付成功**：必须经收银台 + 查单确认。
+- **真接支付宝时**：`/api/mock-pay/**` 这两个端点会删除（由支付宝收银台替代），`/pay` 发起、`/payments/{tradeNo}` 查单、回调验签的形态不变——前端只需把「跳收银台」从调 mock 端点换成跳支付宝返回的 `payUrl`。
+- **失败可重试**：`FAILED` 后订单仍待支付，可再次 `POST /pay` 生成新交易号重走流程。
 
 ---
 
@@ -522,6 +631,9 @@ client.publish({
 | | `EXPIRED` | 已过期 |
 | 库存操作 `type` | `IN` | 入库（增加库存） |
 | | `OUT` | 出库（减少库存） |
+| 支付状态 `status` | `PENDING` | 处理中（继续轮询） |
+| | `SUCCESS` | 支付成功（订单已置 PAID） |
+| | `FAILED` | 支付失败（订单仍待支付，可重发起） |
 
 **订单状态流转：**
 ```
@@ -550,7 +662,7 @@ PENDING_PAYMENT --pay--> PAID --ship(Staff)--> SHIPPED --confirm--> COMPLETED --
 | MySQL 用户/密码 | `root` / `123456` | — |
 | Redis | `localhost:6379`，无密码，db 0 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` / `REDIS_DATABASE` |
 | JWT 密钥 | 内置开发默认值 | `JWT_SECRET`（Base64，≥256 位） |
-| JWT 有效期(ms) | `86400000`（24h） | `JWT_EXPIRATION` |
+| JWT 有效期(ms) | `900000`（15min） | `JWT_EXPIRATION` |
 
 ### 6.2 数据库初始化
 
@@ -563,6 +675,7 @@ PENDING_PAYMENT --pay--> PAID --ship(Staff)--> SHIPPED --confirm--> COMPLETED --
    - `V2__add_product_version.sql`：商品加乐观锁 `version` 列；
    - `V3__coupon_stacking.sql`：券类型拆分（满减/直减）+ 建 `order_coupon` 关联表（多券）；
    - `V4__chat.sql`：建 `chat_session` + `chat_message` 两张表（实时客服，任务 7）；
+   - `V5__recommendation.sql`：建 `product_similarity` 表（推荐相似度，任务 8）；
    - `R__seed_data.sql`：灌入测试商店 / 账号 / 分类 / 商品。
 
 > 迁移脚本是单一可执行来源，原 `docs/schema.sql` / `docs/data.sql` 已迁入上述目录。
