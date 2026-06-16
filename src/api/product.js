@@ -8,6 +8,14 @@ export function getProductDetail(productId) {
   return request.get(`/products/${productId}`);
 }
 
+export function getProductRecommendations(productId, params) {
+  return request.get(`/products/${productId}/recommendations`, { params });
+}
+
+export function getPersonalRecommendations(params) {
+  return request.get('/recommendations', { params });
+}
+
 export function createStoreProduct(storeId, data) {
   return request.post(`/stores/${storeId}/products`, data);
 }

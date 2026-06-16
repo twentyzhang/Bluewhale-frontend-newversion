@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Button, Dropdown, Input, Badge, Layout } from 'antd';
+import { Button, Dropdown, Input, Badge, Layout, message } from 'antd';
 import {
   HomeOutlined,
   UserOutlined,
@@ -20,6 +20,7 @@ import {
 } from '@ant-design/icons';
 import { clearAuth, getAuth, isLoggedIn } from '../utils/auth';
 import { useCart } from '../hooks/useCart';
+import { logout } from '../api/auth';
 
 const { Header, Content } = Layout;
 
@@ -41,9 +42,16 @@ function MainLayout() {
     refreshCart();
   }, [loggedIn, role, refreshCart]);
 
-  const handleLogout = () => {
-    clearAuth();
-    navigate('/', { replace: true });
+  const handleLogout = async () => {
+    try {
+      await logout();
+      message.success('已退出登录');
+    } catch {
+      // 即使服务端令牌已失效，也要清理本地登录态。
+    } finally {
+      clearAuth();
+      navigate('/', { replace: true });
+    }
   };
 
   const handleSearch = (value) => {

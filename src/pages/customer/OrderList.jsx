@@ -20,7 +20,8 @@ import {
   PayCircleOutlined,
   CheckCircleOutlined,
 } from '@ant-design/icons';
-import { cancelOrder, confirmOrder, getMyOrders, payOrder } from '../../api/order';
+import { cancelOrder, confirmOrder, getMyOrders } from '../../api/order';
+import { startMockPayment } from '../../utils/payment';
 import { formatPrice } from '../../utils/format';
 import { getOrderStatusMeta, ORDER_STATUS_TABS } from '../../utils/orderStatus';
 import '../../styles/browse.css';
@@ -74,6 +75,18 @@ function OrderList() {
     try {
       await action();
       message.success(successMsg);
+      await loadOrders(page, status);
+    } catch {
+      // 错误已提示
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const handlePay = async (orderId) => {
+    setActingId(orderId);
+    try {
+      await startMockPayment(orderId);
       await loadOrders(page, status);
     } catch {
       // 错误已提示
@@ -254,9 +267,7 @@ function OrderList() {
                                 size="middle"
                                 className="primary-gradient-btn"
                                 loading={actingId === record.id}
-                                onClick={() =>
-                                  runAction(record.id, () => payOrder(record.id), '支付成功')
-                                }
+                                onClick={() => handlePay(record.id)}
                               >
                                 <PayCircleOutlined /> 立即支付
                               </Button>

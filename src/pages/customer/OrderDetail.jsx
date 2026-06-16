@@ -23,11 +23,11 @@ import {
   cancelOrder,
   confirmOrder,
   getOrderDetail,
-  payOrder,
   refundOrder,
 } from '../../api/order';
 import { formatPrice } from '../../utils/format';
 import { getOrderStatusMeta } from '../../utils/orderStatus';
+import { startMockPayment } from '../../utils/payment';
 import '../../styles/browse.css';
 
 const { Title, Text, Paragraph } = Typography;
@@ -69,7 +69,17 @@ function OrderDetail() {
     }
   };
 
-  const handlePay = () => runAction(() => payOrder(orderId), '支付成功');
+  const handlePay = async () => {
+    setActing(true);
+    try {
+      await startMockPayment(orderId);
+      await loadOrder();
+    } catch {
+      // 错误已提示
+    } finally {
+      setActing(false);
+    }
+  };
   const handleCancel = () => runAction(() => cancelOrder(orderId), '订单已取消');
   const handleConfirm = () => runAction(() => confirmOrder(orderId), '已确认收货');
 

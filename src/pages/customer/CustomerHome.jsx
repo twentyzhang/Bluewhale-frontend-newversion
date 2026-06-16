@@ -51,12 +51,7 @@ function CustomerHome() {
           </Row>
         </Spin>
       </div>
-      <div className="section-title">
-        <Title level={4} className="section-title-text">
-          为你推荐
-        </Title>
-      </div>
-      <ProductFeed embedded showStore />
+      <ProductFeed embedded showStore mode="personalized" title="猜你喜欢" />
     </div>
   );
 }

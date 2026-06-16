@@ -15,6 +15,7 @@ import {
 } from '@ant-design/icons';
 import ProfileNav from '../../components/ProfileNav';
 import { changePassword } from '../../api/user';
+import { clearAuth } from '../../utils/auth';
 import '../../styles/browse.css';
 
 const { Title, Text } = Typography;
@@ -28,9 +29,10 @@ function ChangePassword() {
     setLoading(true);
     try {
       await changePassword(values);
-      message.success('密码修改成功');
+      message.success('密码修改成功，请重新登录');
       form.resetFields();
-      navigate('/profile');
+      clearAuth();
+      navigate('/login', { replace: true });
     } catch {
       // 错误已提示
     } finally {
