@@ -20,6 +20,18 @@ export function payOrder(orderId) {
   return request.post(`/orders/${orderId}/pay`, {});
 }
 
+export function mockPaySuccess(tradeNo) {
+  return request.post(`/mock-pay/${tradeNo}/success`, {});
+}
+
+export function mockPayFail(tradeNo) {
+  return request.post(`/mock-pay/${tradeNo}/fail`, {});
+}
+
+export function getPayment(tradeNo) {
+  return request.get(`/payments/${tradeNo}`);
+}
+
 export function cancelOrder(orderId) {
   return request.post(`/orders/${orderId}/cancel`, {});
 }

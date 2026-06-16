@@ -122,7 +122,7 @@ null
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| token | string | accessToken，有效期 24 小时，后续请求放入 `Authorization: Bearer <token>` |
+| token | string | accessToken，有效期 15 分钟，后续请求放入 `Authorization: Bearer <token>` |
 | refreshToken | string | 刷新令牌，有效期 7 天（存于 Redis）。accessToken 过期后用它换新 token |
 
 ---
@@ -154,6 +154,18 @@ null
 
 > **刷新即轮换**：每次刷新会签发新的 accessToken **并轮换 refreshToken**（旧 refreshToken 立即失效，新的重置 7 天有效期）。前端必须用响应中的新 `refreshToken` 覆盖本地存储。
 > refreshToken 无效 / 不匹配 / 已过期 → 返回 `401`，前端应跳转重新登录。
+
+---
+
+### POST /api/auth/logout — 退出登录
+
+**权限：** 需要登录
+
+**请求体：** `{}`
+
+**响应 data：** `null`
+
+> 登出会立即撤销当前用户的服务端令牌状态；前端调用成功或失败后均应清理本地 `token` / `refreshToken` 并跳转到登录或首页。
 
 ---
 
@@ -207,6 +219,8 @@ null
 ```
 
 **响应 data：** `null`
+
+> 修改密码成功后，后端会立即撤销该用户旧令牌。前端应清除本地登录态并引导用户使用新密码重新登录。
 
 ---
 
@@ -679,12 +693,65 @@ null
 
 **权限：** 仅 Customer（本人订单）
 
-**请求体：** `{}` （模拟支付，无需真实支付参数）
+**请求体：** `{}` （发起模拟支付，无需真实支付参数）
 
 **响应 data：**
 ```json
-{ "status": "PAID", "paidAt": "2026-05-20T10:05:00" }
+{
+  "tradeNo": "3f2a9c...e1",
+  "payUrl": "/api/mock-pay/3f2a9c...e1",
+  "amount": 20.48
+}
 ```
+
+> 该接口只创建支付流水并返回收银台地址，**不会立即把订单置为 PAID**。前端需进入收银台动作后轮询 `GET /api/payments/{tradeNo}`，以查单结果为准刷新订单。
+
+---
+
+### POST /api/mock-pay/{tradeNo}/success — 模拟收银台支付成功
+
+**权限：** 无需登录
+
+**请求体：** `{}`
+
+**响应 data：** `null`
+
+> 该接口立即返回；后端约 1.5 秒后异步回调并将支付流水置为 `SUCCESS`，订单置为 `PAID`。
+
+---
+
+### POST /api/mock-pay/{tradeNo}/fail — 模拟收银台支付失败
+
+**权限：** 无需登录
+
+**请求体：** `{}`
+
+**响应 data：** `null`
+
+> 失败后支付流水置为 `FAILED`，订单仍保持 `PENDING_PAYMENT`，可再次发起支付。
+
+---
+
+### GET /api/payments/{tradeNo} — 查单
+
+**权限：** 需要登录（本人订单）
+
+**响应 data：**
+```json
+{
+  "tradeNo": "3f2a9c...e1",
+  "status": "SUCCESS",
+  "orderId": 1001,
+  "amount": 20.48,
+  "paidAt": "2026-05-20T10:05:00"
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| status | `PENDING` 处理中 / `SUCCESS` 支付成功 / `FAILED` 支付失败 |
+
+> 推荐前端每约 1 秒轮询一次，最多约 10 秒；超时仍为 `PENDING` 时提示稍后在订单列表查看。
 
 ---
 
@@ -1185,6 +1252,165 @@ null
 
 ---
 
+## 模块十一：实时客服
+
+### GET /api/chat/sessions — 会话列表
+
+**权限：** 需要登录
+
+**响应 data：** 数组，按角色返回不同视角。
+
+Customer 示例：
+```json
+[
+  {
+    "sessionId": 1,
+    "storeId": 1,
+    "storeName": "南鲸旗舰店",
+    "lastMessage": "你好",
+    "lastMessageAt": "2026-06-09T10:00:00",
+    "staffOnline": true
+  }
+]
+```
+
+Staff 示例：
+```json
+[
+  {
+    "sessionId": 1,
+    "customerId": 3,
+    "customerNickname": "测试顾客",
+    "customerOnline": true,
+    "assigneeStaffId": null,
+    "assigneeNickname": null,
+    "lastMessage": "你好",
+    "lastMessageAt": "2026-06-09T10:00:00"
+  }
+]
+```
+
+---
+
+### GET /api/chat/sessions/{id}/messages — 历史消息
+
+**权限：** 需要登录（会话参与方或本店 Staff）
+
+**Query 参数：**
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| before | long | 可选游标，取上次返回的最小消息 id |
+| size | int | 默认 20 |
+
+**响应 data：**
+```json
+[
+  {
+    "id": 42,
+    "sessionId": 1,
+    "senderRole": "CUSTOMER",
+    "senderId": 3,
+    "content": "你好",
+    "createdAt": "2026-06-09T10:00:00"
+  }
+]
+```
+
+---
+
+### POST /api/chat/sessions/{id}/claim — 接入会话
+
+**权限：** 仅 Staff（本店）
+
+**请求体：** `{}`
+
+**响应 data：** `null`
+
+---
+
+### POST /api/chat/sessions/{id}/release — 释放会话
+
+**权限：** 仅 Staff（本店，当前接待人）
+
+**请求体：** `{}`
+
+**响应 data：** `null`
+
+---
+
+### WebSocket /ws — STOMP 实时消息
+
+**连接：** `ws://host:8080/ws`
+
+CONNECT 帧必须携带：
+
+```text
+Authorization: Bearer <token>
+```
+
+| 方向 | destination | body |
+|---|---|---|
+| Customer 发送 | `/app/chat.customer.send` | `{ "storeId": 1, "content": "你好" }` |
+| Staff 发送 | `/app/chat.staff.send` | `{ "sessionId": 1, "content": "您好" }` |
+| 用户收消息 | `/user/queue/messages` | `ChatMessageResponse` |
+| 用户收错误 | `/user/queue/errors` | `{ "code": 400, "message": "..." }` |
+| Staff 店铺主题 | `/topic/store.{storeId}` | `{ "type": "MESSAGE" / "CLAIMED" / "RELEASED", ... }` |
+
+> 后端启用 10s 心跳；客服掉线超时后，接待中的会话会自动释放回公共池。
+
+---
+
+## 模块十二：推荐
+
+> 推荐接口返回商品摘要数组，结构复用商品列表项：`{id,name,price,stock,imageUrl,categoryName}`。
+
+### GET /api/products/{productId}/recommendations — 商品相关推荐
+
+**权限：** 无需登录
+
+**Query 参数：**
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| limit | int | 10 | 最大 50 |
+
+**响应 data：**
+```json
+[
+  {
+    "id": 102,
+    "name": "国产老陈醋",
+    "price": 12.80,
+    "stock": 99,
+    "imageUrl": "https://cdn.example.com/p.png",
+    "categoryName": "调味品"
+  }
+]
+```
+
+---
+
+### GET /api/recommendations — 个性化猜你喜欢
+
+**权限：** 需要登录
+
+**Query 参数：** 同上。
+
+> 自动排除已购商品；新用户或数据不足时后端回退热销榜。
+
+---
+
+### POST /api/admin/recommendations/rebuild — 手动重建推荐
+
+**权限：** 仅 Admin
+
+**请求体：** `{}`
+
+**响应 data：** `int`，本次写入的相似度行数。
+
+---
+
 ## 接口汇总
 
 | 模块 | 方法 | 路径 | 权限 |
@@ -1192,6 +1418,7 @@ null
 | **用户** | POST | `/api/auth/register` | 无需登录 |
 | | POST | `/api/auth/login` | 无需登录 |
 | | POST | `/api/auth/refresh` | 无需登录（凭 refreshToken） |
+| | POST | `/api/auth/logout` | 需要登录 |
 | | GET | `/api/users/me` | 需要登录 |
 | | PUT | `/api/users/me` | 需要登录 |
 | | PUT | `/api/users/me/password` | 需要登录 |
@@ -1199,6 +1426,7 @@ null
 | | GET | `/api/stores/{storeId}` | 无需登录 |
 | | GET | `/api/stores/{storeId}/products` | 无需登录 |
 | | GET | `/api/products/{productId}` | 无需登录 |
+| | GET | `/api/products/{productId}/recommendations` | 无需登录 |
 | | GET | `/api/products` | 无需登录 |
 | | GET | `/api/categories` | 无需登录 |
 | **商品管理** | POST | `/api/stores/{storeId}/products` | Staff |
@@ -1216,6 +1444,9 @@ null
 | | GET | `/api/orders` | Customer |
 | | GET | `/api/orders/{orderId}` | Customer/Staff |
 | | POST | `/api/orders/{orderId}/pay` | Customer |
+| | POST | `/api/mock-pay/{tradeNo}/success` | 无需登录 |
+| | POST | `/api/mock-pay/{tradeNo}/fail` | 无需登录 |
+| | GET | `/api/payments/{tradeNo}` | 需要登录 |
 | | POST | `/api/orders/{orderId}/cancel` | Customer |
 | | POST | `/api/orders/{orderId}/confirm` | Customer |
 | | POST | `/api/orders/{orderId}/refund` | Customer |
@@ -1241,3 +1472,11 @@ null
 | | GET | `/api/stores/{storeId}/reports/orders/export` | Staff |
 | | GET | `/api/admin/reports/orders` | Admin |
 | | GET | `/api/admin/reports/orders/export` | Admin |
+| **客服** | GET | `/api/chat/sessions` | 需要登录 |
+| | GET | `/api/chat/sessions/{id}/messages` | 需要登录 |
+| | POST | `/api/chat/sessions/{id}/claim` | Staff |
+| | POST | `/api/chat/sessions/{id}/release` | Staff |
+| | WS | `/ws` | 需要登录 |
+| **推荐** | GET | `/api/recommendations` | 需要登录 |
+| | GET | `/api/products/{productId}/recommendations` | 无需登录 |
+| | POST | `/api/admin/recommendations/rebuild` | Admin |

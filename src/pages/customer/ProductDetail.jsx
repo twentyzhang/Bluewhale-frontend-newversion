@@ -4,12 +4,14 @@ import {
   Breadcrumb,
   Button,
   Card,
+  Col,
   Descriptions,
   Empty,
   Image,
   InputNumber,
   Pagination,
   Rate,
+  Row,
   Space,
   Spin,
   Tag,
@@ -17,7 +19,7 @@ import {
   message,
 } from 'antd';
 import { EditOutlined, HomeOutlined, ShoppingCartOutlined } from '@ant-design/icons';
-import { getProductDetail } from '../../api/product';
+import { getProductDetail, getProductRecommendations } from '../../api/product';
 import { addCartItem, getCart } from '../../api/cart';
 import {
   createProductReview,
@@ -26,6 +28,7 @@ import {
 } from '../../api/review';
 import ReviewFormModal from '../../components/ReviewFormModal';
 import ReviewList from '../../components/ReviewList';
+import ProductCard from '../../components/ProductCard';
 import { useCart } from '../../hooks/useCart';
 import { formatPrice, formatRating } from '../../utils/format';
 import { fetchReviewEligibleOrders, hasUserReviewed } from '../../utils/review';
@@ -62,6 +65,8 @@ function ProductDetail() {
   const [eligibleOrders, setEligibleOrders] = useState([]);
   const [eligibleLoading, setEligibleLoading] = useState(false);
   const [hasReviewed, setHasReviewed] = useState(false);
+  const [recommendations, setRecommendations] = useState([]);
+  const [recommendationLoading, setRecommendationLoading] = useState(true);
 
   const loadProduct = useCallback(async () => {
     setLoading(true);
@@ -115,6 +120,18 @@ function ProductDetail() {
     }
   }, [isCustomer, productId]);
 
+  const loadRecommendations = useCallback(async () => {
+    setRecommendationLoading(true);
+    try {
+      const data = await getProductRecommendations(productId, { limit: 6 });
+      setRecommendations(Array.isArray(data) ? data : []);
+    } catch {
+      setRecommendations([]);
+    } finally {
+      setRecommendationLoading(false);
+    }
+  }, [productId]);
+
   useEffect(() => {
     loadProduct();
   }, [loadProduct]);
@@ -126,6 +143,10 @@ function ProductDetail() {
   useEffect(() => {
     loadEligibleOrders();
   }, [loadEligibleOrders]);
+
+  useEffect(() => {
+    loadRecommendations();
+  }, [loadRecommendations]);
 
   useEffect(() => {
     setQuantity(1);
@@ -365,6 +386,30 @@ function ProductDetail() {
             </Space>
           </div>
         </div>
+      </Card>
+      <Card
+        className="product-detail-review-card"
+        styles={{ header: { padding: '16px 24px' }, body: { padding: 24 } }}
+        title={
+          <span style={{ color: 'var(--brand-700)', fontWeight: 700 }}>
+            相关推荐
+          </span>
+        }
+        style={{ marginTop: 24 }}
+      >
+        <Spin spinning={recommendationLoading}>
+          {recommendations.length === 0 && !recommendationLoading ? (
+            <Empty description="暂无推荐" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          ) : (
+            <Row gutter={[16, 20]}>
+              {recommendations.map((item) => (
+                <Col key={item.id} xs={12} sm={8} md={6} lg={4}>
+                  <ProductCard product={item} variant="feed" />
+                </Col>
+              ))}
+            </Row>
+          )}
+        </Spin>
       </Card>
       <Card
         className="product-detail-review-card"

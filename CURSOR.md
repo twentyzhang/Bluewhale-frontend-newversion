@@ -28,6 +28,7 @@
 | UI | Ant Design 5 |
 | 请求 | Axios |
 | 路由 | React Router v6 |
+| 实时通信 | @stomp/stompjs |
 | 规范 | ESLint + Prettier |
 
 **常用命令**（在项目根目录）：
@@ -72,8 +73,9 @@ npm run format       # Prettier 格式化 src
 | 文件 | 用途 |
 |------|------|
 | [`vite.config.js`](vite.config.js) | `/api` → `http://localhost:8080` 开发代理 |
-| [`src/api/request.js`](src/api/request.js) | Axios、JWT、`401`、Result 解包（待完善） |
+| [`src/api/request.js`](src/api/request.js) | Axios、JWT、`401`、Result 解包、refreshToken 轮换 |
 | [`src/router/index.jsx`](src/router/index.jsx) | 路由与登录守卫 |
+| [`src/hooks/useChatStomp.js`](src/hooks/useChatStomp.js) | 实时客服 STOMP 连接与订阅 |
 | [`package.json`](package.json) | 依赖与脚本 |
 
 ---
@@ -117,15 +119,18 @@ cursorTry/
 
 - **登录接口**：`POST /api/auth/login`，请求体 `{ phone, password }`；响应 `data` 含 `token`、`userId`、`nickname`、`role`。
 - **角色路由**：登录后按 `CUSTOMER` / `STAFF` / `ADMIN` 进入不同布局（见 `设计决策.md` D-006）。
-- **游客入口**：`/` 对未登录用户开放（商品浏览等待商店模块）；个人中心、`/staff`、`/admin` 仍需登录。
+- **游客入口**：`/` 对未登录用户开放；商店 / 商品 / 评论 / 相关推荐可游客浏览，个人中心、`/staff`、`/admin` 仍需登录。
+- **支付**：`POST /api/orders/{orderId}/pay` 只返回 `tradeNo/payUrl/amount`，前端必须走模拟收银台并轮询 `GET /api/payments/{tradeNo}`。
+- **客服**：Customer `/chat`，Staff `/staff/chat`；WebSocket 连接 `/ws`，CONNECT 帧带 JWT。
 
 ---
 
 ## 6. 当前前端状态（摘要）
 
-- ✅ 项目脚手架、代理、Axios 封装、基础路由、登录页占位、Dashboard 占位
+- ✅ 项目脚手架、代理、Axios 封装、基础路由、三端布局
 - ✅ 用户模块已完成（登录/注册/个人中心/改密、`Result` 解包、按角色跳转）
 - ✅ 三端全部完成（顾客 / Staff / Admin）
+- ✅ 扩展能力已对齐：多券叠加、报表 Excel 导出、实时客服、推荐、异步模拟支付
 - 📋 模块勾选见 [`docs/前端进度.md`](docs/前端进度.md)
 
 ---
@@ -137,6 +142,7 @@ cursorTry/
 3. 商品浏览（商店列表、商品列表/详情/搜索）
 4. 购物车 → 地址 → 订单
 5. Staff/Admin 管理端
+6. 扩展能力：客服、推荐、异步支付
 
 各步细节见 [`docs/实现细节.md`](docs/实现细节.md)。
 
@@ -166,4 +172,4 @@ cursorTry/
 
 ---
 
-*最后更新：2026-06-03*
+*最后更新：2026-06-16*

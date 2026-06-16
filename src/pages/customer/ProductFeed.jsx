@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Col, Empty, Pagination, Row, Spin, Typography } from 'antd';
-import { searchProducts } from '../../api/product';
+import { getPersonalRecommendations, searchProducts } from '../../api/product';
 import { listStores } from '../../api/store';
 import ProductCard from '../../components/ProductCard';
 import '../../styles/browse.css';
@@ -8,7 +8,13 @@ import '../../styles/browse.css';
 const { Title, Paragraph } = Typography;
 const PAGE_SIZE = 12;
 
-function ProductFeed({ embedded = false, showStore = true }) {
+function ProductFeed({
+  embedded = false,
+  showStore = true,
+  mode = 'public',
+  title = '为你推荐',
+  showTitle = true,
+}) {
   const [loading, setLoading] = useState(true);
   const [products, setProducts] = useState([]);
   const [storeNameMap, setStoreNameMap] = useState({});
@@ -50,16 +56,23 @@ function ProductFeed({ embedded = false, showStore = true }) {
   const loadProducts = useCallback(async (current = 1) => {
     setLoading(true);
     try {
-      const data = await searchProducts({ page: current, size: PAGE_SIZE });
-      setProducts(data.records || []);
-      setTotal(data.total ?? 0);
-      setPage(data.current ?? current);
+      if (mode === 'personalized') {
+        const data = await getPersonalRecommendations({ limit: PAGE_SIZE });
+        setProducts(Array.isArray(data) ? data : []);
+        setTotal(0);
+        setPage(1);
+      } else {
+        const data = await searchProducts({ page: current, size: PAGE_SIZE });
+        setProducts(data.records || []);
+        setTotal(data.total ?? 0);
+        setPage(data.current ?? current);
+      }
     } catch {
       setProducts([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [mode]);
 
   useEffect(() => {
     loadProducts(1);
@@ -77,16 +90,16 @@ function ProductFeed({ embedded = false, showStore = true }) {
           </Paragraph>
         </div>
       )}
-      {embedded && (
+      {embedded && showTitle && (
         <div className="section-title">
           <Title level={4} className="section-title-text">
-            为你推荐
+            {title}
           </Title>
         </div>
       )}
       <Spin spinning={loading}>
         {products.length === 0 && !loading ? (
-          <Empty description="暂无商品" />
+          <Empty description={mode === 'personalized' ? '暂无推荐' : '暂无商品'} />
         ) : (
           <>
             <Row gutter={[16, 20]} style={{ marginTop: embedded ? 0 : 0 }}>
@@ -96,7 +109,7 @@ function ProductFeed({ embedded = false, showStore = true }) {
                 </Col>
               ))}
             </Row>
-            {total > PAGE_SIZE && (
+            {mode !== 'personalized' && total > PAGE_SIZE && (
               <div style={{ marginTop: 28, textAlign: 'center' }}>
                 <Pagination
                   current={page}
